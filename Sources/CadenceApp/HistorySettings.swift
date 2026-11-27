@@ -72,22 +72,20 @@ struct PreferencesPage: View {
                 Eyebrow("Notifications")
                 HStack {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Gentle reminders, on your terms.").font(.system(size: 19, weight: .medium))
-                        Text("Cadence needs notification permission to show activity and break reminders, even when its window is closed. Enable below to request permission.").font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text("Know what's now. Know what's next.").font(.system(size: 19, weight: .medium))
+                        Text("macOS banners and sounds announce your current activity and what's next while you use other apps. Enable below to allow notifications, then keep Cadence in the menu bar.").font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 30)
                     if store.state.settings.notifications.enabled {
                         Button("Turn off") { var s = store.state.settings; s.notifications.enabled = false; store.updateSettings(s) }
                     } else {
                         Button("Enable reminders…") {
-                            Task {
-                                if await notifications.enable() { var s = store.state.settings; s.notifications.enabled = true; store.updateSettings(s) }
-                            }
+                            Task { await store.enableNotifications() }
                         }.buttonStyle(AccentButton())
                     }
                 }
                 Divider()
-                notificationToggle("When activities begin", keyPath: \.activity)
+                notificationToggle("Activity starts, ends & completion", keyPath: \.activity)
                 notificationToggle("Five minutes before major activities", keyPath: \.advance)
                 notificationToggle("When breaks begin", keyPath: \.breaks)
                 notificationToggle("Gaming or revision period", keyPath: \.leisure)
@@ -95,6 +93,10 @@ struct PreferencesPage: View {
                 notificationToggle("Focus and break timer finishes", keyPath: \.timer)
                 Divider()
                 HStack { Text("Permission: \(notifications.permission)").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Refresh status") { store.refreshNotifications() } }
+                HStack {
+                    Button("Send test in 5 seconds") { store.testNotification() }.disabled(!store.state.settings.notifications.enabled)
+                    Text("Switch to another app to check the banner and sound.").font(.caption).foregroundStyle(.secondary)
+                }
                 Text(notifications.summary).font(.caption).foregroundStyle(.secondary)
                 if let failure = notifications.failure { Text(failure).font(.caption).foregroundStyle(Theme.accent) }
                 Text("Cadence queues up to 60 schedule reminders over the next 48 hours, plus timer and snooze alerts. Keep it running in the menu bar for continuous coverage. Focus / Do Not Disturb may silence banners.").font(.caption).foregroundStyle(.secondary)

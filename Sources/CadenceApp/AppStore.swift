@@ -74,6 +74,18 @@ final class AppStore: ObservableObject {
         if date.timeIntervalSince(lastRefresh) >= 60 || (wasRunning && !state.timer.running) { refreshNotifications() }
     }
     func refreshNotifications() { lastRefresh = Date(); notifications.refresh(state, at: now) }
+    func enableNotifications() async {
+        guard await notifications.enable() else { return }
+        var settings = state.settings; settings.notifications.enabled = true
+        updateSettings(settings)
+        notifications.announce(NotificationPlanner.current(settings: settings, now: Date()))
+    }
+    func testNotification() {
+        var message = NotificationPlanner.current(settings: state.settings, now: Date())
+        message.title = "Test · " + message.title
+        message.date = Date().addingTimeInterval(5)
+        notifications.announce(message)
+    }
     func updateSettings(_ settings: Settings) {
         guard let issue = ScheduleEngine.validate(settings) else {
             state.settings = settings
@@ -84,8 +96,12 @@ final class AppStore: ObservableObject {
     }
     func mark(_ activity: Activity, on date: Date, as status: Completion) {
         state.ensureDay(date)
+        let previous = state.days[ScheduleEngine.dayKey(date)]?.statuses[activity.id] ?? .pending
         state.days[ScheduleEngine.dayKey(date)]?.statuses[activity.id] = status
         persist()
+        if status == .completed && previous != .completed && state.settings.notifications.enabled && state.settings.notifications.activity {
+            notifications.announce(NotificationPlanner.completed(activity: activity, on: date, settings: state.settings, now: Date()))
+        }
     }
     func status(for occurrence: Occurrence) -> Completion { state.days[ScheduleEngine.dayKey(occurrence.start)]?.statuses[occurrence.activity.id] ?? .pending }
     func priorityTitle(_ id: String, title: String) {

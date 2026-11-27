@@ -10,6 +10,7 @@ final class Notifications: NSObject, ObservableObject, UNUserNotificationCenterD
     private let center = UNUserNotificationCenter.current()
     private var revision = 0
     private var refreshTask: Task<Void, Never>?
+    private var enabled = false
     override init() { super.init(); center.delegate = self }
 
     func enable() async -> Bool {
@@ -35,6 +36,7 @@ final class Notifications: NSObject, ObservableObject, UNUserNotificationCenterD
         return UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
     }
     func refresh(_ state: AppState, at now: Date) {
+        enabled = state.settings.notifications.enabled
         revision += 1
         let revision = revision
         let previousTask = refreshTask
@@ -57,7 +59,7 @@ final class Notifications: NSObject, ObservableObject, UNUserNotificationCenterD
             let pending = await center.pendingNotificationRequests()
             guard !Task.isCancelled, revision == self.revision else { return }
             let ids = Set(planned.map(\.id))
-            center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0.identifier.hasPrefix("cadence.") && !ids.contains($0.identifier) }.map(\.identifier))
+            center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0.identifier.hasPrefix("cadence.") && !ids.contains($0.identifier) && ($0.identifier != "cadence.notice" || !enabled) }.map(\.identifier))
             guard state.settings.notifications.enabled, permission == "Allowed" else {
                 summary = state.settings.notifications.enabled ? "Waiting for notification permission" : "Reminders are off"
                 return
@@ -75,6 +77,20 @@ final class Notifications: NSObject, ObservableObject, UNUserNotificationCenterD
             } else { summary = "No upcoming reminders enabled" }
         }
     }
+    func announce(_ item: PlannedNotification) {
+        Task {
+            await updatePermission()
+            guard enabled else { return }
+            guard permission == "Allowed" else { failure = "Allow Cadence notifications in System Settings → Notifications first."; return }
+            let content = UNMutableNotificationContent()
+            content.title = item.title; content.body = item.body; content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, item.date.timeIntervalSinceNow), repeats: false)
+            do {
+                try await center.add(UNNotificationRequest(identifier: item.id, content: content, trigger: trigger))
+                if !enabled { center.removePendingNotificationRequests(withIdentifiers: [item.id]) }
+            } catch { failure = error.localizedDescription }
+        }
+    }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
     }
@@ -88,5 +104,9 @@ final class Notifications: NSObject, ObservableObject, UNUserNotificationCenterD
         await updatePermission()
         let pending = await center.pendingNotificationRequests()
         print("Notification diagnostics: \(planned.count) native calendar triggers validated; permission: \(permission); pending OS requests: \(pending.count). No permission requested.")
+        let delivered = await center.deliveredNotifications()
+        for notification in delivered where notification.request.identifier == "cadence.notice" {
+            print("Delivered by macOS: \(notification.request.content.title) — \(notification.request.content.body)")
+        }
     }
 }

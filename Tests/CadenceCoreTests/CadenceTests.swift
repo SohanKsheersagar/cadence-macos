@@ -209,6 +209,55 @@ final class CadenceTests {
         expectThrows(try Repository(directory: file).save(AppState()))
         expectEqual(try Data(contentsOf: file), original)
     }
+    func testActivityNotificationsExplainNowAndNext() {
+        var settings = Settings(); settings.notifications.enabled = true
+        let plan = NotificationPlanner.plan(settings: settings, now: date("2026-11-27T08:00:00"))
+        let python = plan.first { $0.id == "cadence.schedule.2026-11-27-python.start" }!
+        expectEqual(python.title, "Now: Python + FastAPI")
+        expectTrue(python.body.contains("Until 11:30 AM IST."))
+        expectTrue(python.body.contains("Next: Break at 11:30 AM IST."))
+        let atBreak = plan.filter { $0.date == date("2026-11-27T11:30:00") }
+        expectEqual(atBreak.count, 1)
+        expectEqual(atBreak.first!.title, "Now: Break")
+        expectTrue(atBreak.first!.body.contains("Next: System Design at 12:00 PM IST."))
+        expectFalse(plan.contains { $0.id == "cadence.schedule.2026-11-27-python.end" })
+    }
+    func testGapsGetEndReminderAndRespectSwitches() {
+        var settings = Settings(); settings.notifications.enabled = true
+        settings.weekday = [Activity(id: "a", name: "A", start: 600, end: 660, kind: .study), Activity(id: "b", name: "B", start: 720, end: 780, kind: .study)]
+        settings.sunday = []
+        let plan = NotificationPlanner.plan(settings: settings, now: date("2026-11-27T09:00:00"))
+        let end = plan.first { $0.id == "cadence.schedule.2026-11-27-a.end" }!
+        expectEqual(end.date, date("2026-11-27T11:00:00"))
+        expectEqual(end.title, "Time block ended: A")
+        expectEqual(end.body, "Next: B at 12:00 PM IST.")
+        expectEqual(plan.filter { $0.date == end.date }.count, 1)
+        settings.notifications.activity = false; settings.notifications.advance = false; settings.notifications.windDown = false
+        expectTrue(NotificationPlanner.plan(settings: settings, now: date("2026-11-27T09:00:00")).isEmpty)
+    }
+    func testCompletionNoticeDoesNotMoveScheduleEarly() {
+        let settings = Settings()
+        let python = settings.weekday.first { $0.id == "python" }!
+        let early = date("2026-11-27T10:00:00")
+        let message = NotificationPlanner.completed(activity: python, on: early, settings: settings, now: early)
+        expectEqual(message.title, "Completed: Python + FastAPI")
+        expectEqual(message.body, "Next: Break at 11:30 AM IST.")
+        expectEqual(message.id, "cadence.notice")
+        expectEqual(ScheduleEngine.current(settings: settings, at: early)?.activity.id, "python")
+        let late = NotificationPlanner.completed(activity: python, on: early, settings: settings, now: date("2026-11-27T12:15:00"))
+        expectTrue(late.body.contains("Now: System Design."))
+        expectTrue(late.body.contains("Next: Lunch and rest at 1:30 PM IST."))
+    }
+    func testNowNoticeHandlesEmptyAndOvernightPlans() {
+        var settings = Settings()
+        let message = NotificationPlanner.current(settings: settings, now: date("2026-11-28T00:30:00"))
+        expectEqual(message.title, "Now: Sleep")
+        expectTrue(message.body.contains("Next: Wake up and freshen up at 7:00 AM IST."))
+        settings.weekday = []; settings.sunday = []
+        let empty = NotificationPlanner.current(settings: settings, now: date("2026-11-27T10:00:00"))
+        expectEqual(empty.title, "No activity right now")
+        expectEqual(empty.body, "Nothing else is scheduled. Enjoy your rest.")
+    }
 }
 
 @main enum CheckRunner {
@@ -232,6 +281,10 @@ final class CadenceTests {
         suite.testHistorySnapshotsDoNotChangeWithSettings(); print("PASS testHistorySnapshotsDoNotChangeWithSettings")
         suite.testEveryDefaultBoundaryForWeek(); print("PASS testEveryDefaultBoundaryForWeek")
         try suite.testWriteFailureDoesNotDestroyExistingData(); print("PASS testWriteFailureDoesNotDestroyExistingData")
-        print("Passed 18 test groups (\(assertionCount) assertions)")
+        suite.testActivityNotificationsExplainNowAndNext(); print("PASS testActivityNotificationsExplainNowAndNext")
+        suite.testGapsGetEndReminderAndRespectSwitches(); print("PASS testGapsGetEndReminderAndRespectSwitches")
+        suite.testCompletionNoticeDoesNotMoveScheduleEarly(); print("PASS testCompletionNoticeDoesNotMoveScheduleEarly")
+        suite.testNowNoticeHandlesEmptyAndOvernightPlans(); print("PASS testNowNoticeHandlesEmptyAndOvernightPlans")
+        print("Passed 22 test groups (\(assertionCount) assertions)")
     }
 }

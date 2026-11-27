@@ -94,6 +94,26 @@ public struct PlannedNotification: Identifiable {
 }
 
 public enum NotificationPlanner {
+    private static func nextText(_ next: Occurrence?, after date: Date) -> String {
+        guard let next else { return "Nothing else is scheduled. Enjoy your rest." }
+        let day = ScheduleEngine.dayKey(next.start) == ScheduleEngine.dayKey(date) ? "" : " on \(ScheduleEngine.dayKey(next.start))"
+        return "Next: \(next.activity.name) at \(ScheduleEngine.time(next.start))\(day) IST."
+    }
+    public static func current(settings: Settings, now: Date) -> PlannedNotification {
+        let current = ScheduleEngine.current(settings: settings, at: now)
+        let next = ScheduleEngine.next(settings: settings, at: now)
+        let detail = current.map { "Until \(ScheduleEngine.time($0.end)) IST. " } ?? ""
+        return PlannedNotification(id: "cadence.notice", date: now.addingTimeInterval(1), title: current.map { "Now: \($0.activity.name)" } ?? "No activity right now", body: detail + nextText(next, after: now), isBreak: current?.activity.kind == .rest)
+    }
+    public static func completed(activity: Activity, on date: Date, settings: Settings, now: Date) -> PlannedNotification {
+        let current = ScheduleEngine.current(settings: settings, at: now)
+        let next = ScheduleEngine.next(settings: settings, at: now)
+        let currentText = current.flatMap { block -> String? in
+            if block.activity.id == activity.id && ScheduleEngine.dayKey(block.start) == ScheduleEngine.dayKey(date) { return nil }
+            return "Now: \(block.activity.name). "
+        } ?? ""
+        return PlannedNotification(id: "cadence.notice", date: now.addingTimeInterval(1), title: "Completed: \(activity.name)", body: currentText + nextText(next, after: now), isBreak: false)
+    }
     public static func plan(settings: Settings, now: Date) -> [PlannedNotification] {
         let p = settings.notifications
         guard p.enabled else { return [] }
@@ -101,6 +121,7 @@ public enum NotificationPlanner {
         let horizon = now.addingTimeInterval(48 * 3600)
         for occurrence in ScheduleEngine.occurrences(settings: settings, from: now, days: 4) {
             let a = occurrence.activity
+            let next = ScheduleEngine.next(settings: settings, at: occurrence.start)
             let enabled: Bool
             switch a.kind {
             case .rest: enabled = p.breaks
@@ -109,7 +130,12 @@ public enum NotificationPlanner {
             default: enabled = p.activity
             }
             if enabled {
-                result.append(PlannedNotification(id: "cadence.schedule.\(occurrence.id).start", date: occurrence.start, title: a.kind == .rest ? "Time to step away" : a.name, body: a.kind == .rest ? "You've earned a break. Return at \(ScheduleEngine.time(occurrence.end))." : "\(ScheduleEngine.time(occurrence.start)) – \(ScheduleEngine.time(occurrence.end)) · Asia/Kolkata", isBreak: a.kind == .rest))
+                let lead = a.kind == .rest ? "Time to step away. You've earned a break. " : "Until \(ScheduleEngine.time(occurrence.end)) IST. "
+                result.append(PlannedNotification(id: "cadence.schedule.\(occurrence.id).start", date: occurrence.start, title: "Now: \(a.name)", body: lead + nextText(next, after: occurrence.start), isBreak: a.kind == .rest))
+                // A contiguous next block already announces the transition; gaps need an end reminder.
+                if next == nil || next!.start > occurrence.end {
+                    result.append(PlannedNotification(id: "cadence.schedule.\(occurrence.id).end", date: occurrence.end, title: "Time block ended: \(a.name)", body: nextText(next, after: occurrence.end), isBreak: a.kind == .rest))
+                }
             }
             if a.kind.isMajor && p.advance {
                 result.append(PlannedNotification(id: "cadence.schedule.\(occurrence.id).advance", date: occurrence.start.addingTimeInterval(-300), title: "Starting in five minutes", body: a.name, isBreak: false))
