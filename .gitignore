@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+*.app/
+.DS_Store
+.env
+.env.*
+cadence.json
+*.backup
